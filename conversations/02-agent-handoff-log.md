@@ -65,3 +65,10 @@
     - `dist/assets/BenchmarkView-CR49H8ma.js`: `8.78 kB` (gzip `2.66 kB`)
     - `dist/assets/index-BAz3_4na.js`: `752.78 kB` (gzip `214.75 kB`)
 - **Handoff:** All v3 phases (Phases 1–6) verified and complete.
+
+
+## [2026-12-12 22:46] Benchmark Credibility Pass (Phase 7)
+- **Files Modified:** `src/agents/benchmark.ts`, `src/agents/benchmark.worker.ts`, `src/agents/__tests__/agent.test.ts`, `src/components/BenchmarkView.tsx`, `src/components/TopCueBar.tsx`, `README.md`, `problem/02-upgraded-problem-spec-v2.md`, `plan/task_plan.md`, `plan/progress.md`
+- **Key Changes:** Added Wilson 95% survival intervals and deterministic paired-bootstrap score intervals over shared per-seed outcomes; moved browser benchmark execution to a Vite Web Worker with progress, cancel, error, and retry states; added the 500-seed option; refreshed benchmark labels and documentation.
+- **Checks Run:** `npm test` -> **17/17 passing**; `npm run build` -> **exit 0** (worker chunk `39.55 kB`, initial app chunk `751.95 kB` / `214.43 kB` gzip); browser verified 100- and 500-seed results, progress, and cancellation.
+- **Next Agent Notes:** The production build still reports an initial JavaScript chunk above 500 kB; splitting that bundle is a separate follow-up, not part of this benchmark pass.

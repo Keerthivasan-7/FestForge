@@ -36,13 +36,23 @@ export interface AgentBenchmarkSummary {
   label: string;
   runs: number;
   survivalRatePct: number;
+  survivalInterval95Pct: { lower: number; upper: number };
   avgFinalScore: number;
+  avgFinalScoreInterval95: { lower: number; upper: number };
+  scoreDeltaVsRuleInterval95: { lower: number; upper: number };
+  scoreDeltaVsUnshieldedInterval95: { lower: number; upper: number };
   avgHype: number;
   avgEnergy: number;
   avgBudget: number;
   avgReadiness: number;
   guardrailSaves: number;
   grades: Record<FinaleEvaluation['grade'], number>;
+}
+
+export interface BenchmarkProgress {
+  completedRuns: number;
+  totalRuns: number;
+  agentType: BenchmarkAgentType;
 }
 
 export interface SameSeedShowdownEntry {
@@ -67,6 +77,99 @@ const AGENT_LABELS: Record<BenchmarkAgentType, string> = {
   hybrid_unshielded: 'Hybrid Unshielded (No Guardrail)',
   hybrid: 'Hybrid War-Room + Lookahead',
 };
+
+const BOOTSTRAP_RESAMPLES = 2000;
+
+export function wilsonInterval95(
+  successes: number,
+  total: number
+): { lower: number; upper: number } {
+  if (
+    !Number.isInteger(successes) ||
+    !Number.isInteger(total) ||
+    total <= 0 ||
+    successes < 0 ||
+    successes > total
+  ) {
+    throw new RangeError('Wilson interval requires 0 <= successes <= total.');
+  }
+
+  const z = 1.959963984540054;
+  const proportion = successes / total;
+  const zSquared = z * z;
+  const denominator = 1 + zSquared / total;
+  const center =
+    (proportion + zSquared / (2 * total)) / denominator;
+  const margin =
+    (z *
+      Math.sqrt(
+        (proportion * (1 - proportion)) / total +
+          zSquared / (4 * total * total)
+      )) /
+    denominator;
+
+  return {
+    lower: Math.max(0, (center - margin) * 100),
+    upper: Math.min(100, (center + margin) * 100),
+  };
+}
+
+export function pairedBootstrapInterval95(
+  differences: readonly number[],
+  seed = 0x5eed
+): { lower: number; upper: number } {
+  if (differences.length === 0 || differences.some((value) => !Number.isFinite(value))) {
+    throw new RangeError('Bootstrap interval requires finite paired observations.');
+  }
+
+  return bootstrapMeanInterval95(differences, seed);
+}
+
+export function bootstrapMeanInterval95(
+  values: readonly number[],
+  seed = 0x5eed
+): { lower: number; upper: number } {
+  if (values.length === 0 || values.some((value) => !Number.isFinite(value))) {
+    throw new RangeError('Bootstrap interval requires finite observations.');
+  }
+
+  const rng = new SeededRNG(seed);
+  const means = new Array<number>(BOOTSTRAP_RESAMPLES);
+
+  for (let sample = 0; sample < BOOTSTRAP_RESAMPLES; sample += 1) {
+    let sum = 0;
+    for (let index = 0; index < values.length; index += 1) {
+      sum += values[rng.int(0, values.length - 1)];
+    }
+    means[sample] = sum / values.length;
+  }
+
+  means.sort((a, b) => a - b);
+  return {
+    lower: percentile(means, 0.025),
+    upper: percentile(means, 0.975),
+  };
+}
+
+function percentile(sortedValues: readonly number[], probability: number): number {
+  const position = (sortedValues.length - 1) * probability;
+  const lowerIndex = Math.floor(position);
+  const upperIndex = Math.ceil(position);
+  const fraction = position - lowerIndex;
+  return (
+    sortedValues[lowerIndex] * (1 - fraction) +
+    sortedValues[upperIndex] * fraction
+  );
+}
+
+function roundedInterval(
+  interval: { lower: number; upper: number }
+): { lower: number; upper: number } {
+  return {
+    lower: Math.round(interval.lower * 10) / 10,
+    upper: Math.round(interval.upper * 10) / 10,
+  };
+}
 
 /**
  * War-Room advisor consensus + hype-weighted choice without Lookahead survival
@@ -210,7 +313,8 @@ export function runSameSeedShowdown(
 export function runBenchmarkSuite(
   numSeeds = 100,
   scenario: ScenarioMode = 'fest',
-  difficulty: DifficultyMode = 'standard'
+  difficulty: DifficultyMode = 'standard',
+  onProgress?: (progress: BenchmarkProgress) => void
 ): AgentBenchmarkSummary[] {
   const agents: BenchmarkAgentType[] = [
     'random',
@@ -219,15 +323,43 @@ export function runBenchmarkSuite(
     'hybrid_unshielded',
     'hybrid',
   ];
+  if (!Number.isInteger(numSeeds) || numSeeds <= 0) {
+    throw new RangeError('Benchmark seed count must be a positive integer.');
+  }
 
-  return agents.map((agentType) => {
-    let survived = 0;
-    let totalScore = 0;
-    let totalHype = 0;
-    let totalEnergy = 0;
-    let totalBudget = 0;
-    let totalReadiness = 0;
-    let guardrailSaves = 0;
+  const outcomes = new Map<
+    BenchmarkAgentType,
+    ReturnType<typeof runSingleSeed>[]
+  >(agents.map((agentType) => [agentType, []]));
+  const totalRuns = agents.length * numSeeds;
+  let completedRuns = 0;
+
+  for (let i = 1; i <= numSeeds; i += 1) {
+    const seed = i * 37 + 11;
+    for (const agentType of agents) {
+      outcomes.get(agentType)!.push(
+        runSingleSeed(agentType, seed, scenario, difficulty)
+      );
+      completedRuns += 1;
+      onProgress?.({ completedRuns, totalRuns, agentType });
+    }
+  }
+
+  const ruleScores = outcomes.get('rule')!.map((result) => result.finale.finalScore);
+  const unshieldedScores = outcomes
+    .get('hybrid_unshielded')!
+    .map((result) => result.finale.finalScore);
+
+  return agents.map((agentType, agentIndex) => {
+    const runs = outcomes.get(agentType)!;
+    const survived = runs.filter((result) => result.state.alive).length;
+    const scores = runs.map((result) => result.finale.finalScore);
+    const scoreDifferencesVsRule = scores.map(
+      (score, index) => score - ruleScores[index]
+    );
+    const scoreDifferencesVsUnshielded = scores.map(
+      (score, index) => score - unshieldedScores[index]
+    );
     const grades: Record<FinaleEvaluation['grade'], number> = {
       S: 0,
       A: 0,
@@ -236,30 +368,43 @@ export function runBenchmarkSuite(
       F: 0,
     };
 
-    for (let i = 1; i <= numSeeds; i++) {
-      const seed = i * 37 + 11;
-      const result = runSingleSeed(agentType, seed, scenario, difficulty);
-      if (result.state.alive) survived += 1;
-      totalScore += result.finale.finalScore;
-      totalHype += result.state.hype;
-      totalEnergy += result.state.energy;
-      totalBudget += result.state.budget;
-      totalReadiness += result.state.readiness;
-      guardrailSaves += result.guardrailSaves;
+    for (const result of runs) {
       grades[result.finale.grade] += 1;
     }
+
+    const mean = (values: readonly number[]) =>
+      values.reduce((sum, value) => sum + value, 0) / numSeeds;
+    const scoreIntervalSeed = 0x5eed + agentIndex;
 
     return {
       agentType,
       label: AGENT_LABELS[agentType],
       runs: numSeeds,
       survivalRatePct: Math.round((survived / numSeeds) * 1000) / 10,
-      avgFinalScore: Math.round((totalScore / numSeeds) * 10) / 10,
-      avgHype: Math.round((totalHype / numSeeds) * 10) / 10,
-      avgEnergy: Math.round((totalEnergy / numSeeds) * 10) / 10,
-      avgBudget: Math.round(totalBudget / numSeeds),
-      avgReadiness: Math.round((totalReadiness / numSeeds) * 10) / 10,
-      guardrailSaves,
+      survivalInterval95Pct: roundedInterval(wilsonInterval95(survived, numSeeds)),
+      avgFinalScore: Math.round(mean(scores) * 10) / 10,
+      avgFinalScoreInterval95: roundedInterval(
+        bootstrapMeanInterval95(scores, scoreIntervalSeed)
+      ),
+      scoreDeltaVsRuleInterval95: roundedInterval(
+        pairedBootstrapInterval95(scoreDifferencesVsRule, scoreIntervalSeed + 10)
+      ),
+      scoreDeltaVsUnshieldedInterval95: roundedInterval(
+        pairedBootstrapInterval95(
+          scoreDifferencesVsUnshielded,
+          scoreIntervalSeed + 20
+        )
+      ),
+      avgHype: Math.round(mean(runs.map((result) => result.state.hype)) * 10) / 10,
+      avgEnergy:
+        Math.round(mean(runs.map((result) => result.state.energy)) * 10) / 10,
+      avgBudget: Math.round(mean(runs.map((result) => result.state.budget))),
+      avgReadiness:
+        Math.round(mean(runs.map((result) => result.state.readiness)) * 10) / 10,
+      guardrailSaves: runs.reduce(
+        (sum, result) => sum + result.guardrailSaves,
+        0
+      ),
       grades,
     };
   });

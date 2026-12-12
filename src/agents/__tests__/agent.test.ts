@@ -6,8 +6,65 @@ import { SeededRNG } from '../../engine/rng';
 import { decideTurnAsync } from '../eventLead';
 import { applyGuardrail } from '../guardrail';
 import { runLookaheadAnalysis } from '../lookahead';
-import { runBenchmarkSuite, runSameSeedShowdown } from '../benchmark';
+import {
+  bootstrapMeanInterval95,
+  pairedBootstrapInterval95,
+  runBenchmarkSuite,
+  runSameSeedShowdown,
+  wilsonInterval95,
+} from '../benchmark';
 import { selectGreedyAction, selectRuleBasedAction } from '../policies';
+
+test('benchmark confidence intervals cover boundary rates and are deterministic', () => {
+  assert.equal(wilsonInterval95(0, 20).lower, 0);
+  assert.equal(wilsonInterval95(20, 20).upper, 100);
+  assert.throws(() => wilsonInterval95(21, 20), RangeError);
+
+  const interval = pairedBootstrapInterval95([2, 2, 2], 17);
+  assert.deepEqual(interval, { lower: 2, upper: 2 });
+  assert.deepEqual(interval, pairedBootstrapInterval95([2, 2, 2], 17));
+  const paired = pairedBootstrapInterval95([0, 2], 17);
+  const shifted = pairedBootstrapInterval95([2, 4], 17);
+  assert.deepEqual(shifted, {
+    lower: paired.lower + 2,
+    upper: paired.upper + 2,
+  });
+  assert.deepEqual(bootstrapMeanInterval95([2, 2], 17), {
+    lower: 2,
+    upper: 2,
+  });
+  assert.throws(() => pairedBootstrapInterval95([]), RangeError);
+});
+
+test('benchmark reports paired-seed intervals in every scenario and difficulty', () => {
+  for (const scenario of ['fest', 'startup'] as const) {
+    for (const difficulty of ['standard', 'chaos'] as const) {
+      let completedRuns = 0;
+      const results = runBenchmarkSuite(3, scenario, difficulty, (progress) => {
+        completedRuns = progress.completedRuns;
+        assert.equal(progress.totalRuns, 15);
+      });
+
+      assert.equal(results.length, 5);
+      assert.equal(completedRuns, 15);
+      if (scenario === 'fest' && difficulty === 'standard') {
+        assert.deepEqual(
+          runBenchmarkSuite(3, scenario, difficulty),
+          results
+        );
+      }
+      for (const result of results) {
+        assert.equal(result.runs, 3);
+        assert.ok(result.survivalInterval95Pct.lower <= result.survivalRatePct);
+        assert.ok(result.survivalInterval95Pct.upper >= result.survivalRatePct);
+        assert.ok(result.avgFinalScoreInterval95.lower <= result.avgFinalScore);
+        assert.ok(result.avgFinalScoreInterval95.upper >= result.avgFinalScore);
+        assert.ok(result.scoreDeltaVsRuleInterval95);
+        assert.ok(result.scoreDeltaVsUnshieldedInterval95);
+      }
+    }
+  }
+});
 
 test('guardrail blocks fatal action and selects safe alternative', () => {
   const state = createInitialState(12);
@@ -19,7 +76,7 @@ test('guardrail blocks fatal action and selects safe alternative', () => {
   assert.ok(res.guardrailReason);
 });
 
-test('100-seed benchmark verifies all 5 policies and Guardrail lift over unshielded Hybrid', () => {
+test('50-seed benchmark verifies all 5 policies and Guardrail lift over unshielded Hybrid', () => {
   const results = runBenchmarkSuite(50);
   assert.deepEqual(
     results.map((r) => r.agentType),

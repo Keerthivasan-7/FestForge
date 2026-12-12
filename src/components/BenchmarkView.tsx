@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Play, ShieldCheck } from 'lucide-react';
 import {
   Bar,
@@ -10,12 +10,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import {
+import type {
   AgentBenchmarkSummary,
   BenchmarkAgentType,
-  runBenchmarkSuite,
 } from '../agents/benchmark';
-import { DifficultyMode, ScenarioMode } from '../engine/types';
+import type { DifficultyMode, ScenarioMode } from '../engine/types';
+import type { BenchmarkWorkerResponse } from '../agents/benchmark.worker';
 
 interface BenchmarkViewProps {
   initialScenario?: ScenarioMode;
@@ -34,6 +34,17 @@ function formatSignedDelta(value: number): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(1)}%`;
 }
 
+function formatInterval(interval: { lower: number; upper: number }): string {
+  return `[${interval.lower.toFixed(1)}, ${interval.upper.toFixed(1)}]`;
+}
+
+function formatScoreInterval(
+  interval: { lower: number; upper: number }
+): string {
+  const signed = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(1)}`;
+  return `[${signed(interval.lower)}, ${signed(interval.upper)}] pts`;
+}
+
 export function BenchmarkView({
   initialScenario = 'fest',
   initialDifficulty = 'standard',
@@ -42,10 +53,123 @@ export function BenchmarkView({
   const [difficulty, setDifficulty] =
     useState<DifficultyMode>(initialDifficulty);
   const [seedCount, setSeedCount] = useState(100);
-  const [results, setResults] = useState<AgentBenchmarkSummary[]>(() =>
-    runBenchmarkSuite(100, initialScenario, initialDifficulty)
-  );
+  const [results, setResults] = useState<AgentBenchmarkSummary[] | null>(null);
   const [runtimeMs, setRuntimeMs] = useState<number | null>(null);
+  const [progress, setProgress] = useState<{
+    completedRuns: number;
+    totalRuns: number;
+  } | null>(null);
+  const [runStatus, setRunStatus] = useState<
+    'running' | 'complete' | 'cancelled' | 'error'
+  >('running');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const runIdRef = useRef(0);
+
+  const startBenchmark = useCallback(
+    (
+      count: number,
+      nextScenario: ScenarioMode,
+      nextDifficulty: DifficultyMode
+    ) => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+      const runId = runIdRef.current + 1;
+      runIdRef.current = runId;
+      setResults(null);
+      setRuntimeMs(null);
+      setProgress({ completedRuns: 0, totalRuns: count * 5 });
+      setRunStatus('running');
+      setErrorMessage(null);
+
+      let worker: Worker;
+      try {
+        worker = new Worker(
+          new URL('../agents/benchmark.worker.ts', import.meta.url),
+          { type: 'module' }
+        );
+      } catch (error) {
+        setProgress(null);
+        setRunStatus('error');
+        setErrorMessage(
+          error instanceof Error ? error.message : String(error)
+        );
+        return;
+      }
+      workerRef.current = worker;
+      worker.onmessage = (event: MessageEvent<BenchmarkWorkerResponse>) => {
+        const response = event.data;
+        if (response.runId !== runId || workerRef.current !== worker) return;
+
+        if (response.type === 'progress') {
+          setProgress(response.progress);
+        } else if (response.type === 'complete') {
+          setResults(response.results);
+          setRuntimeMs(response.runtimeMs);
+          setProgress(null);
+          setRunStatus('complete');
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+        } else {
+          setProgress(null);
+          setRunStatus('error');
+          setErrorMessage(response.message);
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+        }
+      };
+      worker.onerror = (event) => {
+        if (workerRef.current !== worker) return;
+        setProgress(null);
+        setRunStatus('error');
+        setErrorMessage(event.message || 'The benchmark worker failed to load.');
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+      };
+      worker.onmessageerror = () => {
+        if (workerRef.current !== worker) return;
+        setProgress(null);
+        setRunStatus('error');
+        setErrorMessage('The benchmark worker returned an unreadable result.');
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+      };
+      try {
+        worker.postMessage({
+          runId,
+          seedCount: count,
+          scenario: nextScenario,
+          difficulty: nextDifficulty,
+        });
+      } catch (error) {
+        setProgress(null);
+        setRunStatus('error');
+        setErrorMessage(
+          error instanceof Error ? error.message : String(error)
+        );
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    startBenchmark(100, initialScenario, initialDifficulty);
+    return () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, [initialScenario, initialDifficulty, startBenchmark]);
+
+  const cancelBenchmark = () => {
+    runIdRef.current += 1;
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setProgress(null);
+    setResults(null);
+    setRunStatus('cancelled');
+  };
 
   const handleRun = (
     count = seedCount,
@@ -55,14 +179,10 @@ export function BenchmarkView({
     setSeedCount(count);
     setScenario(nextScenario);
     setDifficulty(nextDifficulty);
-    const t0 = performance.now();
-    const out = runBenchmarkSuite(count, nextScenario, nextDifficulty);
-    const t1 = performance.now();
-    setRuntimeMs(Math.round(t1 - t0));
-    setResults(out);
+    startBenchmark(count, nextScenario, nextDifficulty);
   };
 
-  const chartData = results.map((r) => ({
+  const chartData = (results ?? []).map((r) => ({
     name: CHART_LABELS[r.agentType],
     fullLabel: r.label,
     'Survival %': r.survivalRatePct,
@@ -70,9 +190,9 @@ export function BenchmarkView({
     'Avg Hype': r.avgHype,
   }));
 
-  const hybrid = results.find((r) => r.agentType === 'hybrid');
-  const unshielded = results.find((r) => r.agentType === 'hybrid_unshielded');
-  const rule = results.find((r) => r.agentType === 'rule');
+  const hybrid = results?.find((r) => r.agentType === 'hybrid');
+  const unshielded = results?.find((r) => r.agentType === 'hybrid_unshielded');
+  const rule = results?.find((r) => r.agentType === 'rule');
 
   return (
     <div className="space-y-4">
@@ -95,10 +215,25 @@ export function BenchmarkView({
                 Completed {seedCount * 5} full 15-day games in {runtimeMs}ms.
               </span>
             )}
+            <span className="mt-1 block">
+              Every policy uses the same fixed seed sequence (seed = 37 × index
+              + 11). Survival uses 95% Wilson intervals; score differences use
+              paired bootstrap intervals. Intervals describe seed-sample
+              uncertainty, not a guarantee or proof of causation.
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {runStatus === 'running' && (
+            <button
+              type="button"
+              onClick={cancelBenchmark}
+              className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+            >
+              Cancel run
+            </button>
+          )}
           <div
             className="flex rounded-lg border border-white/[0.08] bg-[#0b0d12] p-0.5"
             role="group"
@@ -145,7 +280,7 @@ export function BenchmarkView({
             ))}
           </div>
 
-          {[50, 100, 200].map((n) => (
+          {[50, 100, 200, 500].map((n) => (
             <button
               key={n}
               type="button"
@@ -163,8 +298,48 @@ export function BenchmarkView({
         </div>
       </div>
 
+      {runStatus === 'running' && progress && (
+        <div
+          className="rounded-xl border border-amber-500/20 bg-[#171b26] p-3 text-xs text-[#d0d5e0]"
+          role="status"
+          aria-live="polite"
+        >
+          Running seeded games: {progress.completedRuns} / {progress.totalRuns}
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full bg-amber-400 transition-[width]"
+              style={{
+                width: `${(progress.completedRuns / progress.totalRuns) * 100}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {runStatus === 'cancelled' && (
+        <div className="rounded-xl border border-white/[0.08] bg-[#171b26] p-3 text-xs text-[#b4bac8]">
+          Benchmark cancelled. Choose a seed count to run it again.
+        </div>
+      )}
+
+      {runStatus === 'error' && (
+        <div
+          className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3 text-xs text-rose-200"
+          role="alert"
+        >
+          Benchmark failed: {errorMessage ?? 'Unknown worker error.'}
+          <button
+            type="button"
+            onClick={() => handleRun()}
+            className="ml-3 rounded border border-rose-500/30 px-2 py-1 font-semibold hover:bg-rose-500/10"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Headline Comparison */}
-      {hybrid && unshielded && rule && (
+      {results && hybrid && unshielded && rule && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-amber-500/30 bg-[#171b26] p-4">
             <div className="text-xs font-medium text-[#9aa3b5]">
@@ -178,6 +353,9 @@ export function BenchmarkView({
                 hybrid.survivalRatePct - unshielded.survivalRatePct
               )}{' '}
               Guardrail + Lookahead lift vs Unshielded ({unshielded.survivalRatePct}%)
+            </div>
+            <div className="mt-1 text-[10px] text-[#b4bac8]">
+              Hybrid 95% CI: {formatInterval(hybrid.survivalInterval95Pct)}%
             </div>
             <div className="mt-0.5 text-xs text-[#b4bac8]">
               vs {rule.survivalRatePct}% Rule-Based (
@@ -202,6 +380,16 @@ export function BenchmarkView({
               vs {unshielded.avgFinalScore} Unshielded · Avg Hype{' '}
               {hybrid.avgHype}
             </div>
+            <div className="mt-1 text-[10px] text-[#b4bac8]">
+              Hybrid score 95% CI:{' '}
+              {formatInterval(hybrid.avgFinalScoreInterval95)}
+            </div>
+            <div className="mt-0.5 text-[10px] text-[#b4bac8]">
+              Paired score Δ (95% CI) vs Rule:{' '}
+              {formatScoreInterval(hybrid.scoreDeltaVsRuleInterval95)}
+              {' · '}vs Unshielded:{' '}
+              {formatScoreInterval(hybrid.scoreDeltaVsUnshieldedInterval95)}
+            </div>
           </div>
 
           <div className="rounded-xl border border-white/[0.08] bg-[#171b26] p-4">
@@ -223,6 +411,7 @@ export function BenchmarkView({
       )}
 
       {/* Bar Chart */}
+      {results && (
       <div className="rounded-xl border border-white/[0.08] bg-[#12151d] p-4">
         <div className="h-[280px] w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -268,8 +457,10 @@ export function BenchmarkView({
           </ResponsiveContainer>
         </div>
       </div>
+      )}
 
       {/* Detailed Table */}
+      {results && (
       <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#12151d]">
         <table className="w-full text-left text-xs">
           <thead className="border-b border-white/[0.08] bg-[#171b26] text-[11px] uppercase tracking-wider text-[#9aa3b5]">
@@ -311,9 +502,16 @@ export function BenchmarkView({
                 </td>
                 <td className="px-4 py-3 text-right font-mono-num text-emerald-400">
                   {r.survivalRatePct}%
+                  <div className="text-[10px] text-[#9aa3b5]">
+                    [{r.survivalInterval95Pct.lower}–{r.survivalInterval95Pct.upper}%]
+                  </div>
                 </td>
                 <td className="px-4 py-3 text-right font-mono-num text-amber-400">
                   {r.avgFinalScore}
+                  <div className="text-[10px] text-[#9aa3b5]">
+                    [{r.avgFinalScoreInterval95.lower}–
+                    {r.avgFinalScoreInterval95.upper}]
+                  </div>
                 </td>
                 <td className="px-4 py-3 text-right font-mono-num">
                   {r.avgHype}
@@ -336,6 +534,7 @@ export function BenchmarkView({
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }

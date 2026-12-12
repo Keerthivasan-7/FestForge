@@ -15,7 +15,7 @@ A self-running mission-control simulation for a 15-day fest countdown (`Day 15 �
   - **3-Day Lookahead World Model** (`lookahead.ts`): Clones post-crisis state and simulates each candidate action over 3 future days across seeded Monte Carlo rollouts.
   - **Safety Guardrail** (`guardrail.ts`): Intercepts actions that lead to immediate or simulated bankruptcy/burnout and reroutes to the safest high-score alternative.
   - **Event Lead + Optional Live LLM** (`eventLead.ts`): Runs locally out-of-the-box with zero API keys, or connects to Gemini / Claude with strict JSON validation and automatic fallback.
-  - **100-Seed Benchmark** (`benchmark.ts`): Compares Random, Greedy Hype-Chaser, Rule-Based Heuristic, and Hybrid War-Room + Lookahead policies.
+  - **Seeded Benchmark** (`benchmark.ts`): Compares Random, Greedy Hype-Chaser, Rule-Based, Unshielded Hybrid, and protected Hybrid policies on the same deterministic seeds (seed `i` = `37 × i + 11`). Runs 50–500 seeds in a Web Worker and reports 95% survival and score intervals. Intervals describe seed-sample uncertainty, not guarantees or proof of causation.
 
 - **`src/components/`** — Mission Control Dashboard (React + TypeScript + Tailwind + Recharts).
 

@@ -203,7 +203,7 @@ export function TopCueBar({
                 }`}
               >
                 <BarChart3 className="h-3.5 w-3.5" />
-                100-Seed Benchmark
+                Multi-Seed Benchmark
               </button>
             </div>
 

@@ -47,5 +47,13 @@ Ship FestForge v3 with: (1) Escalating Crisis Aftershocks & Hard Milestone Gates
 - [x] Run `npm test` and `npm run build` (verify zero TypeScript errors, all tests passing, smaller initial JS chunk).
 - [x] Verify `plan/progress.md` and `conversations/02-agent-handoff-log.md` are fully updated.
 
+### Phase 7: Benchmark Credibility
+**Status:** complete
+**Owned files:** `src/agents/benchmark.ts`, `src/agents/benchmark.worker.ts`, `src/agents/__tests__/agent.test.ts`, `src/components/BenchmarkView.tsx`, `src/components/TopCueBar.tsx`, `README.md`, `problem/02-upgraded-problem-spec-v2.md`
+- [x] Add Wilson survival intervals and deterministic paired-bootstrap score intervals over shared seed sets.
+- [x] Move benchmark execution into a Vite Web Worker with progress, cancellation, and explicit error/retry feedback; add a 500-seed option.
+- [x] Test interval edge cases and benchmark output across Fest/Startup × Standard/Chaos.
+- [x] Update current benchmark labels and documentation; verify via full tests, build, and browser run.
+
 ## Next Step
-All v3 phases verified and complete.
+All v3 phases and the benchmark credibility pass are verified and complete.

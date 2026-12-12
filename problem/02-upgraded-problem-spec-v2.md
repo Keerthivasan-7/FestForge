@@ -30,4 +30,4 @@ $$\text{Score} = 0.40 \cdot \text{Hype} + 0.30 \cdot \text{Energy} + 0.20 \cdot 
 4. **Fatal-Action Guardrail:** Blocks any illegal, cooldown-locked, or simulated fatal action (`survivalRate < 75%` or immediate `<=0` resource crash) and reroutes to the safest high-utility option.
 
 ### D. Visual & Verification Bar
-- Zero-crash live auto-run (`1x`, `2x`, `Max`, `+1d` step), keyboard-accessible controls (`Space` play/pause, `ArrowRight` step, `Escape` closes modals), WCAG-compliant contrast & live status regions, visible **10-Action Tactical Deck** showing what the AI considered vs. rejected, and an in-browser **100-Seed Multi-Agent Benchmark** across Standard and Chaos Crunch modes.
+- Zero-crash live auto-run (`1x`, `2x`, `Max`, `+1d` step), keyboard-accessible controls (`Space` play/pause, `ArrowRight` step, `Escape` closes modals), WCAG-compliant contrast & live status regions, visible **10-Action Tactical Deck** showing what the AI considered vs. rejected, and a seeded multi-agent benchmark across Standard and Chaos Crunch modes. The benchmark compares policies on identical seeds and reports uncertainty intervals for survival and score differences.
