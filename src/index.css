@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+:root {
+  --stage-void: #0b0d12;
+  --stage-console: #12151d;
+  --stage-deck: #171b26;
+  --stage-elevated: #1e2331;
+  --cue-border: rgba(255, 255, 255, 0.08);
+  --cue-border-strong: rgba(255, 255, 255, 0.14);
+  --spotlight-amber: #f59e0b;
+  --ink-primary: #f4f5f7;
+  --ink-secondary: #b4bac8;
+  --ink-muted: #788196;
+}
+
+@layer base {
+  html {
+    font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #f59e0b;
+    outline-offset: 2px;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35), 0 0 16px rgba(239, 68, 68, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.7), 0 0 24px rgba(239, 68, 68, 0.32);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .danger-pulse {
+    animation: pulseGlow 1.8s ease-in-out infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .danger-pulse {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.65);
+  }
+}
+
+/* Custom sleek scrollbar for war-room logs */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
